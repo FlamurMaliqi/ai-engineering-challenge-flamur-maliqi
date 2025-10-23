@@ -16,6 +16,12 @@ from livekit.agents import (
     cli,
     function_tool,
 )
+# Note: Some LiveKit imports may not be available in all versions
+# We'll implement our own metrics collection system
+import logging
+import asyncio
+import time
+from typing import Dict, List, Optional
 from livekit.plugins import openai, silero
 from livekit.plugins.turn_detector.multilingual import MultilingualModel
 
@@ -36,6 +42,206 @@ from drive_thru.order import (
 )
 
 
+class DriveThruMetrics:
+    """Comprehensive metrics collection for drive-thru operations"""
+    
+    def __init__(self):
+        # Initialize our custom metrics collection
+        self.logger = logging.getLogger(__name__)
+        
+        # Real-time metrics
+        self.session_metrics: Dict[str, Dict] = {}
+        self.business_metrics = {
+            "total_orders": 0,
+            "successful_orders": 0,
+            "failed_orders": 0,
+            "cancelled_orders": 0,
+            "total_revenue": 0.0,
+            "average_order_value": 0.0,
+            "average_conversation_duration": 0.0,
+            "total_conversations": 0,
+            "average_sentiment_score": 0.0,
+            "total_tool_calls": 0,
+            "successful_tool_calls": 0,
+            "error_count": 0,
+            "interruption_count": 0,
+        }
+        
+        # Performance metrics
+        self.performance_metrics = {
+            "average_response_time": 0.0,
+            "tool_call_success_rate": 0.0,
+            "conversation_success_rate": 0.0,
+            "customer_satisfaction_rate": 0.0,
+        }
+        
+        # Item popularity tracking
+        self.item_metrics: Dict[str, int] = {}
+        self.combo_metrics: Dict[str, int] = {}
+        self.drink_metrics: Dict[str, int] = {}
+        
+    def start_session_metrics(self, session_id: str, conversation_id: str):
+        """Initialize metrics for a new session"""
+        self.session_metrics[session_id] = {
+            "conversation_id": conversation_id,
+            "start_time": time.time(),
+            "end_time": None,
+            "duration": 0.0,
+            "turns": 0,
+            "user_turns": 0,
+            "agent_turns": 0,
+            "tool_calls": 0,
+            "successful_tool_calls": 0,
+            "errors": 0,
+            "interruptions": 0,
+            "order_success": False,
+            "sentiment_score": 0.0,
+            "customer_satisfaction": None,
+            "order_value": 0.0,
+            "items_ordered": [],
+        }
+        
+    def end_session_metrics(self, session_id: str, order_state: OrderState):
+        """Finalize metrics for a completed session"""
+        if session_id not in self.session_metrics:
+            return
+            
+        session = self.session_metrics[session_id]
+        session["end_time"] = time.time()
+        session["duration"] = session["end_time"] - session["start_time"]
+        session["order_success"] = order_state.status == OrderStatus.COMPLETED
+        session["order_value"] = order_state.total_price
+        
+        # Update business metrics
+        self.business_metrics["total_conversations"] += 1
+        self.business_metrics["total_orders"] += 1
+        
+        if session["order_success"]:
+            self.business_metrics["successful_orders"] += 1
+            self.business_metrics["total_revenue"] += session["order_value"]
+        elif order_state.status == OrderStatus.CANCELLED:
+            self.business_metrics["cancelled_orders"] += 1
+        else:
+            self.business_metrics["failed_orders"] += 1
+            
+        # Update performance metrics
+        self._update_performance_metrics()
+        
+        # Log metrics
+        self._log_session_metrics(session_id, session)
+        
+    def update_turn_metrics(self, session_id: str, is_user: bool = True):
+        """Update turn counting metrics"""
+        if session_id in self.session_metrics:
+            self.session_metrics[session_id]["turns"] += 1
+            if is_user:
+                self.session_metrics[session_id]["user_turns"] += 1
+            else:
+                self.session_metrics[session_id]["agent_turns"] += 1
+                
+    def update_tool_call_metrics(self, session_id: str, successful: bool = True):
+        """Update tool call metrics"""
+        if session_id in self.session_metrics:
+            self.session_metrics[session_id]["tool_calls"] += 1
+            self.business_metrics["total_tool_calls"] += 1
+            
+            if successful:
+                self.session_metrics[session_id]["successful_tool_calls"] += 1
+                self.business_metrics["successful_tool_calls"] += 1
+            else:
+                self.session_metrics[session_id]["errors"] += 1
+                self.business_metrics["error_count"] += 1
+                
+    def update_error_metrics(self, session_id: str):
+        """Update error counting"""
+        if session_id in self.session_metrics:
+            self.session_metrics[session_id]["errors"] += 1
+            self.business_metrics["error_count"] += 1
+            
+    def update_interruption_metrics(self, session_id: str):
+        """Update interruption counting"""
+        if session_id in self.session_metrics:
+            self.session_metrics[session_id]["interruptions"] += 1
+            self.business_metrics["interruption_count"] += 1
+            
+    def update_item_metrics(self, item_id: str, item_type: str = "regular"):
+        """Track item popularity"""
+        if item_type == "combo":
+            self.combo_metrics[item_id] = self.combo_metrics.get(item_id, 0) + 1
+        elif item_type == "drink":
+            self.drink_metrics[item_id] = self.drink_metrics.get(item_id, 0) + 1
+        else:
+            self.item_metrics[item_id] = self.item_metrics.get(item_id, 0) + 1
+            
+    def update_sentiment_metrics(self, session_id: str, sentiment_score: float):
+        """Update sentiment tracking"""
+        if session_id in self.session_metrics:
+            self.session_metrics[session_id]["sentiment_score"] = sentiment_score
+            
+    def _update_performance_metrics(self):
+        """Calculate performance metrics from collected data"""
+        if self.business_metrics["total_tool_calls"] > 0:
+            self.performance_metrics["tool_call_success_rate"] = (
+                self.business_metrics["successful_tool_calls"] / 
+                self.business_metrics["total_tool_calls"]
+            ) * 100
+            
+        if self.business_metrics["total_orders"] > 0:
+            self.performance_metrics["conversation_success_rate"] = (
+                self.business_metrics["successful_orders"] / 
+                self.business_metrics["total_orders"]
+            ) * 100
+            
+        if self.business_metrics["total_orders"] > 0:
+            self.business_metrics["average_order_value"] = (
+                self.business_metrics["total_revenue"] / 
+                self.business_metrics["total_orders"]
+            )
+            
+        # Calculate average conversation duration
+        if self.session_metrics:
+            total_duration = sum(s["duration"] for s in self.session_metrics.values() if s["duration"] > 0)
+            completed_sessions = len([s for s in self.session_metrics.values() if s["duration"] > 0])
+            if completed_sessions > 0:
+                self.business_metrics["average_conversation_duration"] = total_duration / completed_sessions
+                
+    def _log_session_metrics(self, session_id: str, session: Dict):
+        """Log session metrics using standard Python logging"""
+        metrics_data = {
+            "session_id": session_id,
+            "conversation_id": session["conversation_id"],
+            "duration": session["duration"],
+            "turns": session["turns"],
+            "tool_calls": session["tool_calls"],
+            "successful_tool_calls": session["successful_tool_calls"],
+            "errors": session["errors"],
+            "interruptions": session["interruptions"],
+            "order_success": session["order_success"],
+            "order_value": session["order_value"],
+            "sentiment_score": session["sentiment_score"],
+        }
+        
+        self.logger.info(f"DRIVE_THRU_SESSION_METRICS: {metrics_data}")
+        
+    def get_business_summary(self) -> Dict:
+        """Get comprehensive business metrics summary"""
+        return {
+            "business_metrics": self.business_metrics,
+            "performance_metrics": self.performance_metrics,
+            "popular_items": dict(sorted(self.item_metrics.items(), key=lambda x: x[1], reverse=True)[:10]),
+            "popular_combos": dict(sorted(self.combo_metrics.items(), key=lambda x: x[1], reverse=True)[:5]),
+            "popular_drinks": dict(sorted(self.drink_metrics.items(), key=lambda x: x[1], reverse=True)[:5]),
+        }
+        
+    def export_metrics(self) -> Dict:
+        """Export all metrics for external consumption"""
+        return {
+            "session_metrics": self.session_metrics,
+            "business_summary": self.get_business_summary(),
+            "timestamp": time.time(),
+        }
+
+
 @dataclass
 class Userdata:
     order: OrderState
@@ -44,6 +250,8 @@ class Userdata:
     happy_items: list[MenuItem]
     regular_items: list[MenuItem]
     sauce_items: list[MenuItem]
+    metrics: DriveThruMetrics
+    session_id: str
 
 
 class DriveThruAgent(Agent):
@@ -79,6 +287,7 @@ class DriveThruAgent(Agent):
                 self.build_complete_order_tool(),
                 self.build_cancel_order_tool(),
                 self.build_order_summary_tool(),
+                self.build_metrics_tool(),
             ],
         )
 
@@ -136,12 +345,16 @@ class DriveThruAgent(Agent):
             if not find_items_by_id(combo_items, meal_id):
                 ctx.userdata.order.increment_tool_calls(successful=False)
                 ctx.userdata.order.increment_error_count()
+                ctx.userdata.metrics.update_tool_call_metrics(ctx.userdata.session_id, successful=False)
+                ctx.userdata.metrics.update_error_metrics(ctx.userdata.session_id)
                 raise ToolError(f"error: the meal {meal_id} was not found")
 
             drink_sizes = find_items_by_id(drink_items, drink_id)
             if not drink_sizes:
                 ctx.userdata.order.increment_tool_calls(successful=False)
                 ctx.userdata.order.increment_error_count()
+                ctx.userdata.metrics.update_tool_call_metrics(ctx.userdata.session_id, successful=False)
+                ctx.userdata.metrics.update_error_metrics(ctx.userdata.session_id)
                 raise ToolError(f"error: the drink {drink_id} was not found")
 
             if drink_size == "null":
@@ -172,6 +385,8 @@ class DriveThruAgent(Agent):
             if sauce_id and not find_items_by_id(sauce_items, sauce_id):
                 ctx.userdata.order.increment_tool_calls(successful=False)
                 ctx.userdata.order.increment_error_count()
+                ctx.userdata.metrics.update_tool_call_metrics(ctx.userdata.session_id, successful=False)
+                ctx.userdata.metrics.update_error_metrics(ctx.userdata.session_id)
                 raise ToolError(f"error: the sauce {sauce_id} was not found")
 
             item = OrderedCombo(
@@ -183,6 +398,14 @@ class DriveThruAgent(Agent):
             )
             await ctx.userdata.order.add(item)
             ctx.userdata.order.increment_tool_calls(successful=True)
+            
+            # Update metrics
+            ctx.userdata.metrics.update_tool_call_metrics(ctx.userdata.session_id, successful=True)
+            ctx.userdata.metrics.update_item_metrics(meal_id, "combo")
+            ctx.userdata.metrics.update_item_metrics(drink_id, "drink")
+            if sauce_id:
+                ctx.userdata.metrics.update_item_metrics(sauce_id, "sauce")
+            
             return f"The item was added: {item.model_dump_json()}"
 
         return order_combo_meal
@@ -268,6 +491,15 @@ class DriveThruAgent(Agent):
                 sauce_id=sauce_id,
             )
             await ctx.userdata.order.add(item)
+            ctx.userdata.order.increment_tool_calls(successful=True)
+            
+            # Update metrics
+            ctx.userdata.metrics.update_tool_call_metrics(ctx.userdata.session_id, successful=True)
+            ctx.userdata.metrics.update_item_metrics(meal_id, "combo")  # Happy meals are tracked as combos
+            ctx.userdata.metrics.update_item_metrics(drink_id, "drink")
+            if sauce_id:
+                ctx.userdata.metrics.update_item_metrics(sauce_id, "sauce")
+            
             return f"The item was added: {item.model_dump_json()}"
 
         return order_happy_meal
@@ -337,6 +569,12 @@ class DriveThruAgent(Agent):
 
             item = OrderedRegular(item_id=item_id, size=size)
             await ctx.userdata.order.add(item)
+            ctx.userdata.order.increment_tool_calls(successful=True)
+            
+            # Update metrics
+            ctx.userdata.metrics.update_tool_call_metrics(ctx.userdata.session_id, successful=True)
+            ctx.userdata.metrics.update_item_metrics(item_id, "regular")
+            
             return f"The item was added: {item.model_dump_json()}"
 
         return order_regular_item
@@ -363,12 +601,16 @@ class DriveThruAgent(Agent):
             if not_found:
                 ctx.userdata.order.increment_tool_calls(successful=False)
                 ctx.userdata.order.increment_error_count()
+                ctx.userdata.metrics.update_tool_call_metrics(ctx.userdata.session_id, successful=False)
+                ctx.userdata.metrics.update_error_metrics(ctx.userdata.session_id)
                 raise ToolError(
                     f"error: no item(s) found with order_id(s): {', '.join(not_found)}"
                 )
 
             removed_items = [await ctx.userdata.order.remove(oid) for oid in order_id]
             ctx.userdata.order.increment_tool_calls(successful=True)
+            ctx.userdata.metrics.update_tool_call_metrics(ctx.userdata.session_id, successful=True)
+            
             return "Removed items:\n" + "\n".join(
                 item.model_dump_json() for item in removed_items
             )
@@ -410,6 +652,8 @@ class DriveThruAgent(Agent):
             
             ctx.userdata.order.mark_completed()
             ctx.userdata.order.increment_tool_calls(successful=True)
+            ctx.userdata.metrics.update_tool_call_metrics(ctx.userdata.session_id, successful=True)
+            
             return f"Order completed successfully! Total items: {len(ctx.userdata.order.items)}. Order ID: {ctx.userdata.order.conversation_metrics.conversation_id}"
         
         return complete_order
@@ -423,6 +667,8 @@ class DriveThruAgent(Agent):
             """
             ctx.userdata.order.mark_cancelled()
             ctx.userdata.order.increment_tool_calls(successful=True)
+            ctx.userdata.metrics.update_tool_call_metrics(ctx.userdata.session_id, successful=True)
+            
             return "Order has been cancelled. Thank you for visiting McDonald's!"
         
         return cancel_order
@@ -461,6 +707,75 @@ class DriveThruAgent(Agent):
         
         return get_order_summary
 
+    def build_metrics_tool(self) -> FunctionTool:
+        @function_tool
+        async def get_real_time_metrics(ctx: RunContext[Userdata]) -> str:
+            """
+            Get real-time metrics and analytics for the current session and overall system.
+            This provides insights into agent performance, order success rates, and business metrics.
+            """
+            # Get current session metrics
+            session_id = ctx.userdata.session_id
+            current_session = ctx.userdata.metrics.session_metrics.get(session_id, {})
+            
+            # Get business summary
+            business_summary = ctx.userdata.metrics.get_business_summary()
+            
+            # Format metrics for display
+            metrics_report = f"=== REAL-TIME METRICS REPORT ===\n\n"
+            
+            # Current Session Metrics
+            metrics_report += f"📊 CURRENT SESSION ({session_id}):\n"
+            metrics_report += f"  • Duration: {current_session.get('duration', 0):.1f}s\n"
+            metrics_report += f"  • Turns: {current_session.get('turns', 0)} (User: {current_session.get('user_turns', 0)}, Agent: {current_session.get('agent_turns', 0)})\n"
+            metrics_report += f"  • Tool Calls: {current_session.get('tool_calls', 0)} (Success: {current_session.get('successful_tool_calls', 0)})\n"
+            metrics_report += f"  • Errors: {current_session.get('errors', 0)}\n"
+            metrics_report += f"  • Interruptions: {current_session.get('interruptions', 0)}\n"
+            metrics_report += f"  • Order Success: {current_session.get('order_success', False)}\n"
+            metrics_report += f"  • Order Value: ${current_session.get('order_value', 0):.2f}\n\n"
+            
+            # Business Metrics
+            business = business_summary["business_metrics"]
+            metrics_report += f"🏪 BUSINESS METRICS:\n"
+            metrics_report += f"  • Total Orders: {business['total_orders']}\n"
+            metrics_report += f"  • Successful: {business['successful_orders']} ({business['successful_orders']/max(business['total_orders'], 1)*100:.1f}%)\n"
+            metrics_report += f"  • Failed: {business['failed_orders']}\n"
+            metrics_report += f"  • Cancelled: {business['cancelled_orders']}\n"
+            metrics_report += f"  • Total Revenue: ${business['total_revenue']:.2f}\n"
+            metrics_report += f"  • Avg Order Value: ${business['average_order_value']:.2f}\n"
+            metrics_report += f"  • Avg Conversation Duration: {business['average_conversation_duration']:.1f}s\n\n"
+            
+            # Performance Metrics
+            performance = business_summary["performance_metrics"]
+            metrics_report += f"⚡ PERFORMANCE METRICS:\n"
+            metrics_report += f"  • Tool Call Success Rate: {performance['tool_call_success_rate']:.1f}%\n"
+            metrics_report += f"  • Conversation Success Rate: {performance['conversation_success_rate']:.1f}%\n"
+            metrics_report += f"  • Total Tool Calls: {business['total_tool_calls']}\n"
+            metrics_report += f"  • Total Errors: {business['error_count']}\n"
+            metrics_report += f"  • Total Interruptions: {business['interruption_count']}\n\n"
+            
+            # Popular Items
+            if business_summary["popular_items"]:
+                metrics_report += f"🍔 POPULAR ITEMS:\n"
+                for item, count in list(business_summary["popular_items"].items())[:5]:
+                    metrics_report += f"  • {item}: {count} orders\n"
+                metrics_report += "\n"
+                
+            if business_summary["popular_combos"]:
+                metrics_report += f"🍟 POPULAR COMBOS:\n"
+                for combo, count in list(business_summary["popular_combos"].items())[:3]:
+                    metrics_report += f"  • {combo}: {count} orders\n"
+                metrics_report += "\n"
+                
+            if business_summary["popular_drinks"]:
+                metrics_report += f"🥤 POPULAR DRINKS:\n"
+                for drink, count in list(business_summary["popular_drinks"].items())[:3]:
+                    metrics_report += f"  • {drink}: {count} orders\n"
+                    
+            return metrics_report
+        
+        return get_real_time_metrics
+
 
 async def new_userdata() -> Userdata:
     fake_db = FakeDB()
@@ -472,6 +787,14 @@ async def new_userdata() -> Userdata:
 
     # Initialize OrderState with empty items dict - the __post_init__ will handle the rest
     order_state = OrderState(items={})
+    
+    # Initialize metrics and session
+    metrics = DriveThruMetrics()
+    session_id = f"session_{int(time.time())}_{id(order_state)}"
+    
+    # Start session metrics
+    metrics.start_session_metrics(session_id, order_state.conversation_metrics.conversation_id)
+    
     userdata = Userdata(
         order=order_state,
         drink_items=drink_items,
@@ -479,6 +802,8 @@ async def new_userdata() -> Userdata:
         happy_items=happy_items,
         regular_items=regular_items,
         sauce_items=sauce_items,
+        metrics=metrics,
+        session_id=session_id,
     )
     return userdata
 
@@ -500,9 +825,25 @@ async def entrypoint(ctx: JobContext):
         max_tool_steps=10,
     )
 
+    # Note: Event listeners would be added here if available in the LiveKit version
+    # For now, we'll rely on tool call metrics and manual tracking
+    print(f"Session started: {userdata.session_id}")
+    print(f"Conversation ID: {userdata.order.conversation_metrics.conversation_id}")
+
     async def my_shutdown_callback(reason: str) -> None:
         print(f"Shutting agent down... Reason: {reason}")
-        print(session.userdata.order)
+        print(f"Final order: {session.userdata.order}")
+        
+        # Finalize metrics
+        userdata.metrics.end_session_metrics(userdata.session_id, userdata.order)
+        
+        # Export final metrics
+        final_metrics = userdata.metrics.export_metrics()
+        print(f"Final metrics: {final_metrics}")
+        
+        # Print business summary
+        summary = userdata.metrics.get_business_summary()
+        print(f"Business Summary: {summary}")
 
     ctx.add_shutdown_callback(my_shutdown_callback)
 
