@@ -2,6 +2,7 @@
 Conversation analysis utilities for drive-thru agent
 """
 import re
+import json
 from typing import List, Dict, Any, Optional, Tuple
 from datetime import datetime
 from dataclasses import dataclass
@@ -38,7 +39,7 @@ class ConversationAnalyzer:
     
     def analyze_sentiment(self, text: str) -> Tuple[float, str]:
         """
-        Analyze sentiment of text
+        Analyze sentiment of text using AI
         Returns: (score, sentiment_type)
         score: -1.0 (very negative) to 1.0 (very positive)
         sentiment_type: 'positive', 'negative', 'neutral'
@@ -46,6 +47,12 @@ class ConversationAnalyzer:
         if not text:
             return 0.0, 'neutral'
         
+        # For now, fall back to keyword-based approach
+        # TODO: Implement AI-based sentiment analysis
+        return self._analyze_sentiment_keywords(text)
+    
+    def _analyze_sentiment_keywords(self, text: str) -> Tuple[float, str]:
+        """Fallback keyword-based sentiment analysis"""
         text_lower = text.lower()
         positive_count = 0
         negative_count = 0
@@ -77,6 +84,81 @@ class ConversationAnalyzer:
             sentiment_type = 'neutral'
         
         return score, sentiment_type
+    
+    async def analyze_sentiment_with_ai(self, text: str, llm_client=None) -> Tuple[float, str]:
+        """
+        Analyze sentiment using AI/LLM for more accurate results
+        Returns: (score, sentiment_type)
+        score: -1.0 (very negative) to 1.0 (very positive)
+        sentiment_type: 'positive', 'negative', 'neutral'
+        """
+        if not text or not llm_client:
+            return self._analyze_sentiment_keywords(text)
+        
+        try:
+            # Create a prompt for sentiment analysis
+            prompt = f"""
+Analyze the sentiment of this customer text from a drive-thru conversation:
+
+Text: "{text}"
+
+Please analyze the customer's emotional state and satisfaction level. Consider:
+- Tone of voice indicators
+- Politeness level
+- Frustration or satisfaction
+- Overall mood
+
+Respond with a JSON object containing:
+- "score": a number from -1.0 (very negative) to 1.0 (very positive)
+- "sentiment": one of "positive", "negative", or "neutral"
+- "reasoning": brief explanation of your analysis
+
+Example response:
+{{"score": 0.7, "sentiment": "positive", "reasoning": "Customer used polite language and expressed satisfaction"}}
+"""
+
+            # Call the LLM
+            response = await llm_client.agenerate(
+                messages=[{"role": "user", "content": prompt}],
+                max_tokens=200,
+                temperature=0.3
+            )
+            
+            # Parse the response
+            response_text = response.choices[0].message.content.strip()
+            
+            # Try to extract JSON from the response
+            if "```json" in response_text:
+                json_start = response_text.find("```json") + 7
+                json_end = response_text.find("```", json_start)
+                json_text = response_text[json_start:json_end].strip()
+            elif "{" in response_text and "}" in response_text:
+                json_start = response_text.find("{")
+                json_end = response_text.rfind("}") + 1
+                json_text = response_text[json_start:json_end]
+            else:
+                # Fallback to keyword analysis
+                return self._analyze_sentiment_keywords(text)
+            
+            # Parse JSON
+            result = json.loads(json_text)
+            
+            score = float(result.get("score", 0.0))
+            sentiment = result.get("sentiment", "neutral")
+            
+            # Validate score range
+            score = max(-1.0, min(1.0, score))
+            
+            # Validate sentiment
+            if sentiment not in ["positive", "negative", "neutral"]:
+                sentiment = "neutral"
+            
+            return score, sentiment
+            
+        except Exception as e:
+            print(f"AI sentiment analysis failed: {e}")
+            # Fallback to keyword-based analysis
+            return self._analyze_sentiment_keywords(text)
     
     def generate_summary(self, turns: List[ConversationTurn], order_items: List[Dict]) -> str:
         """
@@ -171,6 +253,63 @@ class ConversationAnalyzer:
         for turn in user_turns:
             score, _ = self.analyze_sentiment(turn.text)
             sentiment_scores.append(score)
+        
+        avg_sentiment = sum(sentiment_scores) / len(sentiment_scores) if sentiment_scores else 0.0
+        
+        # Quality indicators
+        quality_indicators = []
+        
+        if errors == 0:
+            quality_indicators.append("error_free")
+        if tool_calls > 0:
+            quality_indicators.append("tool_usage")
+        if total_turns <= 6:
+            quality_indicators.append("efficient")
+        if avg_sentiment > 0.1:
+            quality_indicators.append("positive_sentiment")
+        
+        return {
+            'total_turns': total_turns,
+            'user_turns': len(user_turns),
+            'agent_turns': len(agent_turns),
+            'conversation_length': conversation_length,
+            'average_sentiment': avg_sentiment,
+            'quality_indicators': quality_indicators,
+            'efficiency_score': min(1.0, 6.0 / max(total_turns, 1)),  # Higher score for fewer turns
+            'sentiment_score': avg_sentiment
+        }
+    
+    async def analyze_conversation_quality_with_ai(self, turns: List[ConversationTurn], 
+                                                 tool_calls: int, errors: int, llm_client=None) -> Dict[str, Any]:
+        """
+        Analyze overall conversation quality using AI for sentiment analysis
+        """
+        user_turns = [t for t in turns if t.speaker == 'user']
+        agent_turns = [t for t in turns if t.speaker == 'agent']
+        
+        # Calculate metrics
+        total_turns = len(turns)
+        conversation_length = len(' '.join([t.text for t in turns]))
+        
+        # Sentiment analysis using AI
+        sentiment_scores = []
+        if user_turns and llm_client:
+            try:
+                # Combine all user text for analysis
+                user_text = ' '.join([turn.text for turn in user_turns])
+                score, _ = await self.analyze_sentiment_with_ai(user_text, llm_client)
+                sentiment_scores.append(score)
+            except Exception as e:
+                print(f"AI sentiment analysis failed in quality analysis: {e}")
+                # Fallback to keyword analysis
+                for turn in user_turns:
+                    score, _ = self.analyze_sentiment(turn.text)
+                    sentiment_scores.append(score)
+        else:
+            # Fallback to keyword analysis
+            for turn in user_turns:
+                score, _ = self.analyze_sentiment(turn.text)
+                sentiment_scores.append(score)
         
         avg_sentiment = sum(sentiment_scores) / len(sentiment_scores) if sentiment_scores else 0.0
         

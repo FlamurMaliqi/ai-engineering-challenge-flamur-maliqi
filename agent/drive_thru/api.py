@@ -135,6 +135,52 @@ async def get_conversations(
         raise HTTPException(status_code=500, detail=str(e))
 
 
+@app.get("/conversations/{conversation_id}/transcript")
+async def get_conversation_transcript(
+    conversation_id: str,
+    db: Session = Depends(get_db_session)
+):
+    """Get transcript for a specific conversation"""
+    try:
+        from .models import Transcript, Conversation
+        from uuid import UUID
+        
+        # Try to parse as UUID first, then fall back to string search
+        conversation = None
+        try:
+            uuid_id = UUID(conversation_id)
+            conversation = db.query(Conversation).filter(Conversation.id == uuid_id).first()
+        except ValueError:
+            # Not a valid UUID, search by conversation_id string
+            conversation = db.query(Conversation).filter(Conversation.conversation_id == conversation_id).first()
+        
+        if not conversation:
+            raise HTTPException(status_code=404, detail="Conversation not found")
+        
+        # Get all transcript entries for this conversation
+        transcripts = db.query(Transcript).filter(
+            Transcript.conversation_id == conversation.id
+        ).order_by(Transcript.turn_number).all()
+        
+        # Format the transcript
+        transcript_data = []
+        for transcript in transcripts:
+            transcript_data.append({
+                "speaker": transcript.speaker,
+                "content": transcript.content,
+                "turn_number": transcript.turn_number,
+                "timestamp": transcript.created_at.isoformat()
+            })
+        
+        return {
+            "conversation_id": conversation.conversation_id,
+            "transcript": transcript_data
+        }
+    except Exception as e:
+        logger.error(f"Failed to get transcript: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 @app.get("/metrics/summary")
 async def get_metrics_summary(
     location_id: Optional[str] = Query(None),

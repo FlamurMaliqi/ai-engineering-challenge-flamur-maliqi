@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 import { MetricsCard } from '@/components/metrics-card'
 import { OrdersTable } from '@/components/orders-table'
 import { ConversationsChart, RevenueChart, SentimentChart, PopularItemsChart } from '@/components/analytics-chart'
-import { apiClient, Conversation, Order, Metrics, DailySummary } from '@/lib/api'
+import { apiClient, Conversation, Order, Metrics, DailySummary, TranscriptResponse, TranscriptEntry } from '@/lib/api'
 import { 
   MessageSquare, 
   ShoppingCart, 
@@ -59,6 +59,8 @@ export default function Dashboard() {
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null)
   const [showOrderDetails, setShowOrderDetails] = useState(false)
   const [activeTab, setActiveTab] = useState<'order' | 'conversation'>('order')
+  const [transcriptData, setTranscriptData] = useState<TranscriptEntry[]>([])
+  const [loadingTranscript, setLoadingTranscript] = useState(false)
 
   useEffect(() => {
     const fetchData = async () => {
@@ -126,7 +128,29 @@ export default function Dashboard() {
     setShowOrderDetails(false)
     setSelectedOrder(null)
     setActiveTab('order')
+    setTranscriptData([]) // Clear transcript data on close
   }
+
+  const fetchTranscript = async (conversationId: string) => {
+    try {
+      setLoadingTranscript(true)
+      const response = await apiClient.getConversationTranscript(conversationId)
+      setTranscriptData(response.transcript || [])
+    } catch (error) {
+      console.error('Failed to fetch transcript:', error)
+      setTranscriptData([])
+    } finally {
+      setLoadingTranscript(false)
+    }
+  }
+
+  const handleConversationTabClick = () => {
+    setActiveTab('conversation')
+    if (selectedOrder && transcriptData.length === 0) { // Only fetch if not already fetched
+      fetchTranscript(selectedOrder.conversation_id)
+    }
+  }
+
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-red-50 to-yellow-50">
@@ -338,7 +362,7 @@ export default function Dashboard() {
                     Order Details
                   </button>
                   <button
-                    onClick={() => setActiveTab('conversation')}
+                    onClick={handleConversationTabClick}
                     className={`py-4 px-1 border-b-2 font-medium text-sm ${
                       activeTab === 'conversation'
                         ? 'border-red-500 text-red-600'
@@ -355,67 +379,66 @@ export default function Dashboard() {
                 {/* Order Details Tab */}
                 {activeTab === 'order' && (
                   <>
-
                     {selectedOrder.items && selectedOrder.items.length > 0 && (
-                      <div>
-                        <h4 className="text-lg font-semibold mb-4 flex items-center text-black">
-                          <ShoppingCart className="h-5 w-5 mr-2 text-red-600" />
-                          Order Items ({selectedOrder.items.length})
-                        </h4>
-                        <div className="space-y-3">
-                          {(() => {
-                            // Group items by item_id and size
-                            const groupedItems = selectedOrder.items.reduce((acc, item) => {
-                              const key = `${item.item_id}-${item.size || 'regular'}`
-                              if (!acc[key]) {
-                                acc[key] = {
-                                  ...item,
-                                  totalQuantity: 0,
-                                  totalPrice: 0
-                                }
-                              }
-                              acc[key].totalQuantity += item.quantity
-                              acc[key].totalPrice += item.price * item.quantity
-                              return acc
-                            }, {} as any)
+                  <div>
+                    <h4 className="text-lg font-semibold mb-4 flex items-center text-black">
+                      <ShoppingCart className="h-5 w-5 mr-2 text-red-600" />
+                      Order Items ({selectedOrder.items.length})
+                    </h4>
+                    <div className="space-y-3">
+                      {(() => {
+                        // Group items by item_id and size
+                        const groupedItems = selectedOrder.items.reduce((acc, item) => {
+                          const key = `${item.item_id}-${item.size || 'regular'}`
+                          if (!acc[key]) {
+                            acc[key] = {
+                              ...item,
+                              totalQuantity: 0,
+                              totalPrice: 0
+                            }
+                          }
+                          acc[key].totalQuantity += item.quantity
+                          acc[key].totalPrice += item.price * item.quantity
+                          return acc
+                        }, {} as any)
 
-                            return Object.values(groupedItems).map((item: any, index) => (
-                              <div key={index} className="flex items-center justify-between p-4 bg-red-50 rounded-lg border border-red-100">
-                                <div className="flex-1">
-                                  <div className="flex items-center space-x-3">
-                                    <span className="bg-red-600 text-white text-sm font-bold px-2 py-1 rounded-full">
-                                      {item.totalQuantity}x
-                                    </span>
-                                    <div>
-                                      <p className="font-semibold text-gray-900">
-                                        {getMcDonaldsItemName(item.item_id, item.item_name)}
-                                      </p>
-                                      <p className="text-sm text-gray-600">
-                                        {item.size ? `Size: ${item.size}` : 'Regular'}
-                                      </p>
-                                    </div>
-                                  </div>
-                                </div>
-                                <div className="text-right">
-                                  <p className="font-bold text-lg text-red-600">${item.price.toFixed(2)} each</p>
-                                  <p className="text-sm text-gray-500">
-                                    ${item.totalPrice.toFixed(2)} total
+                        return Object.values(groupedItems).map((item: any, index) => (
+                          <div key={index} className="flex items-center justify-between p-4 bg-red-50 rounded-lg border border-red-100">
+                            <div className="flex-1">
+                              <div className="flex items-center space-x-3">
+                                <span className="bg-red-600 text-white text-sm font-bold px-2 py-1 rounded-full">
+                                  {item.totalQuantity}x
+                                </span>
+                                <div>
+                                  <p className="font-semibold text-gray-900">
+                                    {getMcDonaldsItemName(item.item_id, item.item_name)}
+                                  </p>
+                                  <p className="text-sm text-gray-600">
+                                    {item.size ? `Size: ${item.size}` : 'Regular'}
                                   </p>
                                 </div>
                               </div>
-                            ))
-                          })()}
-                        </div>
-                        
-                        {/* Order Summary */}
-                        <div className="mt-6 p-4 bg-gray-50 rounded-lg">
-                          <div className="flex justify-between items-center text-lg font-semibold">
-                            <span>Order Total:</span>
-                            <span className="text-red-600">${selectedOrder.total_price.toFixed(2)}</span>
+                            </div>
+                            <div className="text-right">
+                              <p className="font-bold text-lg text-red-600">${item.price.toFixed(2)} each</p>
+                              <p className="text-sm text-gray-500">
+                                ${item.totalPrice.toFixed(2)} total
+                              </p>
+                            </div>
                           </div>
-                        </div>
+                        ))
+                      })()}
+        </div>
+
+                    {/* Order Summary */}
+                    <div className="mt-6 p-4 bg-gray-50 rounded-lg">
+                      <div className="flex justify-between items-center text-lg font-semibold">
+                        <span>Order Total:</span>
+                        <span className="text-red-600">${selectedOrder.total_price.toFixed(2)}</span>
                       </div>
-                    )}
+                    </div>
+                  </div>
+                )}
 
                     <div className="mt-6 pt-4 border-t">
                       <div className="grid grid-cols-2 gap-4 text-sm text-gray-600">
@@ -436,7 +459,7 @@ export default function Dashboard() {
                     {/* Find the conversation for this order */}
                     {(() => {
                       const relatedConversation = conversations.find(conv => 
-                        conv.conversation_id === selectedOrder.conversation_id
+                        conv.id === selectedOrder.conversation_id
                       )
                       
                       if (!relatedConversation) {
@@ -450,6 +473,109 @@ export default function Dashboard() {
 
                       return (
                         <>
+
+
+                          {/* Conversation Transcript */}
+                          <div className="bg-yellow-50 rounded-lg p-4 border border-yellow-200">
+                            <h4 className="text-lg font-semibold text-yellow-900 mb-3 flex items-center">
+                              <MessageSquare className="h-5 w-5 mr-2" />
+                              Conversation Transcript
+                            </h4>
+                            {loadingTranscript ? (
+                              <div className="bg-white rounded border p-4 text-center">
+                                <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-yellow-600 mx-auto"></div>
+                                <p className="mt-2 text-sm text-gray-600">Loading conversation...</p>
+                              </div>
+                            ) : transcriptData.length > 0 ? (
+                              <div className="bg-white rounded border p-4 max-h-96 overflow-y-auto space-y-3">
+                                {transcriptData.map((entry, index) => (
+                                  <div key={index} className={`p-3 rounded-lg ${
+                                    entry.speaker === 'user' 
+                                      ? 'bg-blue-50 border-l-4 border-blue-400' 
+                                      : 'bg-green-50 border-l-4 border-green-400'
+                                  }`}>
+                                    <div className="flex items-center justify-between mb-1">
+                                      <span className={`text-sm font-semibold ${
+                                        entry.speaker === 'user' ? 'text-blue-700' : 'text-green-700'
+                                      }`}>
+                                        {entry.speaker === 'user' ? '👤 Customer' : '🤖 Agent'}
+                                      </span>
+                                      <span className="text-xs text-gray-500">
+                                        Turn {entry.turn_number}
+                                      </span>
+                                    </div>
+                                    <p className="text-sm text-gray-700 leading-relaxed">
+                                      {entry.content}
+                                    </p>
+                                    <p className="text-xs text-gray-500 mt-1">
+                                      {new Date(entry.timestamp).toLocaleTimeString()}
+                                    </p>
+                                  </div>
+                                ))}
+                              </div>
+                            ) : (
+                              <div className="bg-white rounded border p-4 text-center">
+                                <MessageSquare className="h-8 w-8 text-gray-400 mx-auto mb-2" />
+                                <p className="text-gray-500 text-sm">No transcript available for this conversation</p>
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Combined Summary and Metrics */}
+                          <div className="bg-purple-50 rounded-lg p-4 border border-purple-200">
+                            <h4 className="text-lg font-semibold text-purple-900 mb-3 flex items-center">
+                              <MessageSquare className="h-5 w-5 mr-2" />
+                              Conversation Analysis
+                            </h4>
+                            <div className="bg-white rounded border p-4 space-y-4">
+                              {/* Summary */}
+                              <div>
+                                <h5 className="text-sm font-semibold text-gray-800 mb-2">Summary:</h5>
+                                <p className="text-sm text-gray-700 leading-relaxed">
+                                  {relatedConversation.summary || 
+                                    `This conversation resulted in a ${relatedConversation.success ? 'successful' : 'failed'} order with ${relatedConversation.total_turns} total turns. ` +
+                                    `The customer ${relatedConversation.sentiment_score > 0.1 ? 'seemed satisfied' : relatedConversation.sentiment_score < -0.1 ? 'appeared frustrated' : 'had a neutral experience'} ` +
+                                    `during the ${Math.round(relatedConversation.duration_seconds)}-second interaction. ` +
+                                    `The agent made ${relatedConversation.tool_calls_count} tool calls with ${relatedConversation.error_count} errors.`
+                                  }
+                                </p>
+        </div>
+
+                              {/* Metrics Grid */}
+                              <div className="grid grid-cols-2 gap-4 pt-3 border-t border-gray-200">
+                                <div>
+                                  <span className="text-sm font-medium text-gray-700">Success Rate:</span>
+                                  <span className={`ml-2 text-sm font-semibold ${
+                                    relatedConversation.success ? 'text-green-600' : 'text-red-600'
+                                  }`}>
+                                    {relatedConversation.success ? '100%' : '0%'}
+                                  </span>
+                                </div>
+                                <div>
+                                  <span className="text-sm font-medium text-gray-700">Sentiment Score:</span>
+                                  <span className={`ml-2 text-sm font-semibold ${
+                                    relatedConversation.sentiment_score > 0.1 ? 'text-green-600' : 
+                                    relatedConversation.sentiment_score < -0.1 ? 'text-red-600' : 'text-gray-600'
+                                  }`}>
+                                    {(relatedConversation.sentiment_score * 100).toFixed(1)}%
+                                  </span>
+                                </div>
+                                <div>
+                                  <span className="text-sm font-medium text-gray-700">Duration:</span>
+                                  <span className="ml-2 text-sm font-semibold text-gray-600">
+                                    {Math.round(relatedConversation.duration_seconds)}s
+                                  </span>
+                                </div>
+                                <div>
+                                  <span className="text-sm font-medium text-gray-700">Tool Calls:</span>
+                                  <span className="ml-2 text-sm font-semibold text-gray-600">
+                                    {relatedConversation.tool_calls_count}
+                                  </span>
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+
                           {/* Conversation Summary */}
                           <div className="bg-blue-50 rounded-lg p-4 border border-blue-200">
                             <h4 className="text-lg font-semibold text-blue-900 mb-3 flex items-center">
@@ -487,62 +613,6 @@ export default function Dashboard() {
                                 <span className="text-sm font-medium text-blue-700">Date:</span>
                                 <span className="ml-2 text-sm text-blue-600">
                                   {new Date(relatedConversation.created_at).toLocaleString()}
-                                </span>
-                              </div>
-                            </div>
-                          </div>
-
-                          {/* Conversation Details */}
-                          <div className="bg-gray-50 rounded-lg p-4 border border-gray-200">
-                            <h4 className="text-lg font-semibold text-gray-900 mb-3 flex items-center">
-                              <MessageSquare className="h-5 w-5 mr-2" />
-                              Conversation Details
-                            </h4>
-                            <div className="grid grid-cols-2 gap-4">
-                              <div>
-                                <span className="text-sm font-medium text-gray-700">Total Turns:</span>
-                                <span className="ml-2 text-sm text-gray-600">{relatedConversation.total_turns}</span>
-                              </div>
-                              <div>
-                                <span className="text-sm font-medium text-gray-700">Tool Calls:</span>
-                                <span className="ml-2 text-sm text-gray-600">{relatedConversation.tool_calls_count}</span>
-                              </div>
-                              <div>
-                                <span className="text-sm font-medium text-gray-700">Errors:</span>
-                                <span className="ml-2 text-sm text-gray-600">{relatedConversation.error_count}</span>
-                              </div>
-                              <div>
-                                <span className="text-sm font-medium text-gray-700">Interruptions:</span>
-                                <span className="ml-2 text-sm text-gray-600">{relatedConversation.interruption_count}</span>
-                              </div>
-                            </div>
-                            {relatedConversation.summary && (
-                              <div className="mt-4">
-                                <span className="text-sm font-medium text-gray-700">Summary:</span>
-                                <p className="mt-1 text-sm text-gray-600 bg-white rounded border p-3">
-                                  {relatedConversation.summary}
-                                </p>
-                              </div>
-                            )}
-                          </div>
-
-                          {/* Conversation Metrics */}
-                          <div className="bg-green-50 rounded-lg p-4 border border-green-200">
-                            <h4 className="text-lg font-semibold text-green-900 mb-3 flex items-center">
-                              <TrendingUp className="h-5 w-5 mr-2" />
-                              Performance Metrics
-                            </h4>
-                            <div className="grid grid-cols-2 gap-4">
-                              <div>
-                                <span className="text-sm font-medium text-green-700">Success Rate:</span>
-                                <span className="ml-2 text-sm font-semibold text-green-600">
-                                  {relatedConversation.success ? '100%' : '0%'}
-                                </span>
-                              </div>
-                              <div>
-                                <span className="text-sm font-medium text-green-700">Sentiment Score:</span>
-                                <span className="ml-2 text-sm font-semibold text-green-600">
-                                  {(relatedConversation.sentiment_score * 100).toFixed(1)}%
                                 </span>
                               </div>
                             </div>

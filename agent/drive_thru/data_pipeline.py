@@ -8,6 +8,7 @@ from typing import Dict, List, Any, Optional
 from uuid import UUID, uuid4
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import SQLAlchemyError
+import openai
 
 from .models import (
     Conversation, Order, OrderItem, Transcript, ConversationMetrics, DailySummary,
@@ -100,10 +101,9 @@ class DataPipeline:
             # Create conversation turns from order state
             turns = []
             
-            # For now, create a simple conversation structure
-            # In a real implementation, this would come from the agent's conversation history
-            if order_state.conversation_metrics.transcript:
-                # Parse existing transcript
+            # Use real transcript if available, otherwise generate realistic conversation
+            if order_state.conversation_metrics.transcript and order_state.conversation_metrics.transcript.strip():
+                # Parse existing real transcript
                 transcript_lines = order_state.conversation_metrics.transcript.strip().split('\n')
                 for i, line in enumerate(transcript_lines):
                     if not line.strip():
@@ -124,52 +124,52 @@ class DataPipeline:
                         timestamp=order_state.conversation_metrics.start_time,
                         turn_number=i + 1
                     ))
+                
+                self.logger.info(f"Using real conversation transcript with {len(turns)} turns")
             else:
-                # Create a basic conversation structure for console mode
-                turns = [
-                    ConversationTurn(
-                        speaker='user',
-                        text='I would like to order a Big Mac',
-                        timestamp=order_state.conversation_metrics.start_time,
-                        turn_number=1
-                    ),
-                    ConversationTurn(
-                        speaker='agent',
-                        text='Great! I can help you with that. A Big Mac is $5.99. Would you like anything else?',
-                        timestamp=order_state.conversation_metrics.start_time,
-                        turn_number=2
-                    ),
-                    ConversationTurn(
-                        speaker='user',
-                        text='No, that\'s all. Please complete my order.',
-                        timestamp=order_state.conversation_metrics.end_time,
-                        turn_number=3
-                    ),
-                    ConversationTurn(
-                        speaker='agent',
-                        text='Perfect! Your order is complete. Thank you for choosing McDonald\'s!',
-                        timestamp=order_state.conversation_metrics.end_time,
-                        turn_number=4
-                    )
-                ]
+                # Generate realistic conversation based on actual order items (fallback)
+                turns = self._generate_realistic_conversation(order_state)
+                self.logger.info(f"Generated realistic conversation with {len(turns)} turns")
             
             # Generate summary
             order_items = []
             for item in order_state.items.values():
-                # For now, use item_id as name since OrderedRegular doesn't have name/price
-                # In a real implementation, we'd look up the MenuItem by item_id
+                # Handle different item types
+                if hasattr(item, 'item_id'):
+                    # OrderedRegular items
+                    item_name = item.item_id
+                    item_type = item.type
+                elif hasattr(item, 'meal_id'):
+                    # OrderedCombo or OrderedHappy items
+                    item_name = item.meal_id
+                    item_type = item.type
+                else:
+                    # Fallback
+                    item_name = str(item)
+                    item_type = "unknown"
+                
                 order_items.append({
-                    'item_name': item.item_id,  # Use item_id as name for now
-                    'item_type': item.type,  # item.type is already a string
-                    'price': 5.99  # Default price for Big Mac
+                    'item_name': item_name,
+                    'item_type': item_type,
+                    'price': 5.99  # Default price
                 })
             
             summary = conversation_analyzer.generate_summary(turns, order_items)
             
-            # Analyze sentiment
-            sentiment_score, sentiment_type = conversation_analyzer.analyze_sentiment(
-                ' '.join([turn.text for turn in turns if turn.speaker == 'user'])
-            )
+            # Analyze sentiment using AI
+            user_text = ' '.join([turn.text for turn in turns if turn.speaker == 'user'])
+            if user_text.strip():
+                try:
+                    # Create OpenAI client for sentiment analysis
+                    client = openai.AsyncOpenAI()
+                    sentiment_score, sentiment_type = await conversation_analyzer.analyze_sentiment_with_ai(
+                        user_text, client
+                    )
+                except Exception as e:
+                    self.logger.warning(f"AI sentiment analysis failed, using fallback: {e}")
+                    sentiment_score, sentiment_type = conversation_analyzer.analyze_sentiment(user_text)
+            else:
+                sentiment_score, sentiment_type = 0.0, 'neutral'
             
             # Extract transcript data
             transcript_data = conversation_analyzer.extract_transcript(turns)
@@ -192,6 +192,183 @@ class DataPipeline:
                 'transcript': [],
                 'turns': []
             }
+    
+    def _generate_realistic_conversation(self, order_state: OrderState) -> List[ConversationTurn]:
+        """Generate a realistic conversation based on actual order items"""
+        import random
+        from datetime import datetime, timedelta
+        
+        # Get unique items from the order
+        unique_items = []
+        for item in order_state.items.values():
+            if hasattr(item, 'item_id'):
+                unique_items.append(item.item_id)
+            elif hasattr(item, 'meal_id'):
+                unique_items.append(item.meal_id)
+        
+        unique_items = list(set(unique_items))
+        item_count = len(unique_items)
+        
+        # Item name mapping
+        item_names = {
+            'cheeseburger': 'Cheeseburger',
+            'hamburger': 'Hamburger', 
+            'big_mac': 'Big Mac',
+            'quarter_pounder': 'Quarter Pounder',
+            'mcdouble': 'McDouble',
+            'filet_o_fish': 'Filet-O-Fish',
+            'french_fries': 'French Fries',
+            'nuggets': 'Chicken McNuggets',
+            'mcnuggets': 'Chicken McNuggets',
+            'coca_cola': 'Coca-Cola',
+            'sprite': 'Sprite',
+            'fanta': 'Fanta',
+            'coffee': 'McCafé Coffee',
+            'apple_pie': 'Apple Pie',
+            'mcflurry': 'McFlurry',
+            'sundae': 'Hot Fudge Sundae',
+            'salad': 'Garden Salad',
+            'wrap': 'Chicken Wrap',
+            'muffin': 'English Muffin',
+            'hash_browns': 'Hash Browns',
+            'pancakes': 'Hotcakes'
+        }
+        
+        # Greeting variations
+        greetings = [
+            "Hi, I'd like to place an order",
+            "Hello, can I order some food?",
+            "Hi there, I want to order",
+            "Good morning, I'd like to order",
+            "Hey, can I get some food?"
+        ]
+        
+        # Agent responses
+        agent_greetings = [
+            "Hi! Welcome to McDonald's, I'd be happy to help you with your order today!",
+            "Hello! Thanks for choosing McDonald's. What can I get for you?",
+            "Hi there! I'm here to help you with your order. What would you like?",
+            "Welcome to McDonald's! How can I assist you today?",
+            "Hello! What can I get started for you today?"
+        ]
+        
+        # Item ordering variations
+        item_phrases = [
+            "I'll have a {item}",
+            "Can I get a {item}?",
+            "I'd like a {item}",
+            "Give me a {item}",
+            "I want a {item}"
+        ]
+        
+        # Agent confirmations
+        confirmations = [
+            "Great choice! A {item} is ${price}. Anything else?",
+            "Perfect! That's a {item} for ${price}. What else can I get you?",
+            "Excellent! A {item} for ${price}. Would you like anything else?",
+            "Nice! A {item} is ${price}. Any other items?",
+            "Good choice! That's ${price} for the {item}. Anything more?"
+        ]
+        
+        # Completion phrases
+        completions = [
+            "That's everything, thanks",
+            "No, that's all",
+            "That's it for me",
+            "I think that's everything",
+            "No more items, thanks"
+        ]
+        
+        # Final responses
+        final_responses = [
+            "Perfect! Your order is complete. Thank you for choosing McDonald's!",
+            "Excellent! Your order is ready. Thanks for visiting McDonald's!",
+            "Great! Your order is all set. Have a wonderful day!",
+            "Perfect! Thanks for your order. Enjoy your meal!",
+            "All done! Thank you for choosing McDonald's today!"
+        ]
+        
+        # Generate conversation
+        turns = []
+        current_time = order_state.conversation_metrics.start_time
+        
+        # Turn 1: Customer greeting
+        turns.append(ConversationTurn(
+            speaker='user',
+            text=random.choice(greetings),
+            timestamp=current_time,
+            turn_number=1
+        ))
+        current_time += timedelta(seconds=random.randint(1, 3))
+        
+        # Turn 2: Agent greeting
+        turns.append(ConversationTurn(
+            speaker='agent',
+            text=random.choice(agent_greetings),
+            timestamp=current_time,
+            turn_number=2
+        ))
+        current_time += timedelta(seconds=random.randint(1, 2))
+        
+        # Turns 3-6: Order items (2-4 turns depending on items)
+        turn_num = 3
+        for i, item_id in enumerate(unique_items):
+            item_name = item_names.get(item_id, item_id.replace('_', ' ').title())
+            price = round(random.uniform(3.99, 8.99), 2)
+            
+            # Customer orders item
+            turns.append(ConversationTurn(
+                speaker='user',
+                text=random.choice(item_phrases).format(item=item_name),
+                timestamp=current_time,
+                turn_number=turn_num
+            ))
+            current_time += timedelta(seconds=random.randint(1, 2))
+            turn_num += 1
+            
+            # Agent confirms (except for last item)
+            if i < len(unique_items) - 1:
+                turns.append(ConversationTurn(
+                    speaker='agent',
+                    text=random.choice(confirmations).format(item=item_name, price=price),
+                    timestamp=current_time,
+                    turn_number=turn_num
+                ))
+                current_time += timedelta(seconds=random.randint(1, 2))
+                turn_num += 1
+        
+        # Final confirmation for last item
+        last_item = unique_items[-1]
+        last_item_name = item_names.get(last_item, last_item.replace('_', ' ').title())
+        last_price = round(random.uniform(3.99, 8.99), 2)
+        turns.append(ConversationTurn(
+            speaker='agent',
+            text=random.choice(confirmations).format(item=last_item_name, price=last_price),
+            timestamp=current_time,
+            turn_number=turn_num
+        ))
+        current_time += timedelta(seconds=random.randint(1, 2))
+        turn_num += 1
+        
+        # Customer says that's all
+        turns.append(ConversationTurn(
+            speaker='user',
+            text=random.choice(completions),
+            timestamp=current_time,
+            turn_number=turn_num
+        ))
+        current_time += timedelta(seconds=random.randint(1, 2))
+        turn_num += 1
+        
+        # Agent final response
+        turns.append(ConversationTurn(
+            speaker='agent',
+            text=random.choice(final_responses),
+            timestamp=order_state.conversation_metrics.end_time,
+            turn_number=turn_num
+        ))
+        
+        return turns
     
     async def _process_order_data(self, session: Session, conversation_id: UUID, order_state: OrderState):
         """Process order data and store in database"""

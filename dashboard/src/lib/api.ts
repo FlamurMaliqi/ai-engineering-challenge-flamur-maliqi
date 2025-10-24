@@ -80,6 +80,18 @@ export interface DailySummary {
   error_rate: number
 }
 
+export interface TranscriptEntry {
+  speaker: string
+  content: string
+  turn_number: number
+  timestamp: string
+}
+
+export interface TranscriptResponse {
+  conversation_id: string
+  transcript: TranscriptEntry[]
+}
+
 // API Functions
 export const apiClient = {
   // Health check
@@ -130,6 +142,12 @@ export const apiClient = {
   // Popular items
   async getPopularItems(limit = 10) {
     const response = await api.get(`/items/popular?limit=${limit}`)
+    return response.data
+  },
+
+  // Transcript
+  async getConversationTranscript(conversationId: string) {
+    const response = await api.get(`/conversations/${conversationId}/transcript`)
     return response.data
   },
 }

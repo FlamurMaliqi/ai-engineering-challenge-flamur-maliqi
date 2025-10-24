@@ -16,11 +16,17 @@ from livekit.agents import (
     cli,
     function_tool,
 )
+from livekit.agents import stt, llm
+from typing import AsyncIterator, TYPE_CHECKING, Union
+
+if TYPE_CHECKING:
+    from livekit.agents.types import TimedString, ModelSettings
 # Note: Some LiveKit imports may not be available in all versions
 # We'll implement our own metrics collection system
 import logging
 import asyncio
 import time
+from datetime import datetime
 from typing import Dict, List, Optional
 from livekit.plugins import openai, silero
 from livekit.plugins.turn_detector.multilingual import MultilingualModel
@@ -258,6 +264,7 @@ class Userdata:
 
 class DriveThruAgent(Agent):
     def __init__(self, *, userdata: Userdata) -> None:
+        self.userdata = userdata
         instructions = (
             COMMON_INSTRUCTIONS
             + "\n\n"
@@ -292,6 +299,7 @@ class DriveThruAgent(Agent):
                 self.build_metrics_tool(),
             ],
         )
+    
 
     def build_combo_order_tool(
         self,
@@ -822,6 +830,52 @@ class DriveThruAgent(Agent):
         
         return get_real_time_metrics
 
+    async def stt_node(
+        self, audio_input: AsyncIterator, model_settings: "ModelSettings"
+    ) -> AsyncIterator:
+        """Override STT node to capture user speech transcripts"""
+        async for ev in super().stt_node(audio_input, model_settings):
+            # Capture user speech when we get final transcripts
+            if hasattr(ev, 'type') and ev.type == stt.SpeechEventType.FINAL_TRANSCRIPT:
+                if hasattr(ev, 'alternatives') and ev.alternatives:
+                    user_text = ev.alternatives[0].text.strip()
+                    if user_text:
+                        self.userdata.order.add_transcript_segment(user_text, is_user=True)
+                        print(f"👤 User: {user_text}")
+            yield ev
+
+    async def transcription_node(
+        self, text: AsyncIterator[Union[str, "TimedString"]], model_settings: "ModelSettings"
+    ) -> AsyncIterator[Union[str, "TimedString"]]:
+        """Capture TTS-aligned transcriptions with timing information"""
+        async for chunk in text:
+            try:
+                if hasattr(chunk, 'start_time') and hasattr(chunk, 'end_time'):
+                    # Check if timing values are actual numbers, not NotGiven
+                    start_time = getattr(chunk, 'start_time', None)
+                    end_time = getattr(chunk, 'end_time', None)
+                    
+                    if start_time is not None and end_time is not None and start_time != "NotGiven" and end_time != "NotGiven":
+                        # This is a TimedString with valid timing information
+                        print(f"TimedString: '{chunk}' ({start_time:.2f}s - {end_time:.2f}s)")
+                        # Add to transcript with timing info
+                        self.userdata.order.add_transcript_segment(str(chunk), is_user=False)
+                    else:
+                        # TimedString but no valid timing
+                        print(f"TimedString (no timing): '{chunk}'")
+                        self.userdata.order.add_transcript_segment(str(chunk), is_user=False)
+                else:
+                    # Regular string
+                    print(f"Regular text: '{chunk}'")
+                    # Add to transcript
+                    self.userdata.order.add_transcript_segment(str(chunk), is_user=False)
+            except Exception as e:
+                # Fallback for any formatting errors
+                print(f"Text chunk: '{chunk}' (error: {e})")
+                self.userdata.order.add_transcript_segment(str(chunk), is_user=False)
+            
+            yield chunk
+
 
 async def new_userdata() -> Userdata:
     fake_db = FakeDB()
@@ -860,25 +914,39 @@ async def entrypoint(ctx: JobContext):
     userdata = await new_userdata()
     session = AgentSession[Userdata](
         userdata=userdata,
-        llm=openai.realtime.RealtimeModel(
-            modalities=["text", "audio"],
-            input_audio_transcription={
-                "model": "gpt-4o-transcribe"
-            }
+        llm=openai.LLM(
+            model="gpt-4o",
+            temperature=0.7,
+        ),
+        tts=openai.TTS(
+            model="tts-1",
+            voice="alloy",
+        ),
+        stt=openai.STT(
+            model="whisper-1",
         ),
         turn_detection=MultilingualModel(),
         vad=silero.VAD.load(),
         max_tool_steps=10,
+        use_tts_aligned_transcript=True,  # Enable TTS-aligned transcriptions
     )
 
-    # Note: Event listeners would be added here if available in the LiveKit version
-    # For now, we'll rely on tool call metrics and manual tracking
+    # Conversation capture is now handled by overriding stt_node and transcription_node methods
+    
     print(f"Session started: {userdata.session_id}")
     print(f"Conversation ID: {userdata.order.conversation_metrics.conversation_id}")
 
     async def my_shutdown_callback(reason: str) -> None:
         print(f"Shutting agent down... Reason: {reason}")
         print(f"Final order: {session.userdata.order}")
+        
+        # Calculate final duration for the conversation
+        if userdata.order.conversation_metrics:
+            userdata.order.conversation_metrics.end_time = datetime.utcnow()
+            if userdata.order.conversation_metrics.start_time:
+                duration = userdata.order.conversation_metrics.end_time - userdata.order.conversation_metrics.start_time
+                userdata.order.conversation_metrics.duration_seconds = duration.total_seconds()
+                print(f"📊 Conversation duration: {userdata.order.conversation_metrics.duration_seconds:.2f} seconds")
         
         # Check if data was already saved (when order was completed/cancelled)
         if userdata.order.status in [OrderStatus.COMPLETED, OrderStatus.CANCELLED]:
