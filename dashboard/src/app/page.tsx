@@ -476,7 +476,7 @@ export default function Dashboard() {
                     {/* Order Summary */}
                     <div className="mt-6 p-4 bg-gray-50 rounded-lg">
                       <div className="flex justify-between items-center text-lg font-semibold">
-                        <span>Order Total:</span>
+                        <span className="text-gray-900">Order Total:</span>
                         <span className="text-red-600">${selectedOrder.total_price.toFixed(2)}</span>
                       </div>
                     </div>

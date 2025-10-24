@@ -664,6 +664,10 @@ class DriveThruAgent(Agent):
             ctx.userdata.order.increment_tool_calls(successful=True)
             ctx.userdata.metrics.update_tool_call_metrics(ctx.userdata.session_id, successful=True)
             
+            # Update total price before saving
+            await ctx.userdata.order._update_total_price()
+            print(f"💰 Order completed with total: ${ctx.userdata.order.total_price:.2f}")
+            
             # Automatically save data when order is completed
             try:
                 # Finalize metrics
@@ -947,6 +951,10 @@ async def entrypoint(ctx: JobContext):
                 duration = userdata.order.conversation_metrics.end_time - userdata.order.conversation_metrics.start_time
                 userdata.order.conversation_metrics.duration_seconds = duration.total_seconds()
                 print(f"📊 Conversation duration: {userdata.order.conversation_metrics.duration_seconds:.2f} seconds")
+        
+        # Update total price before saving
+        await userdata.order._update_total_price()
+        print(f"💰 Final order total: ${userdata.order.total_price:.2f}")
         
         # Check if data was already saved (when order was completed/cancelled)
         if userdata.order.status in [OrderStatus.COMPLETED, OrderStatus.CANCELLED]:

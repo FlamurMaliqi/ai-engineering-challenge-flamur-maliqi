@@ -120,9 +120,82 @@ class OrderState:
 
     async def _update_total_price(self) -> None:
         """Calculate total price from all items in the order"""
-        # This would need to be implemented with actual price calculation
-        # For now, we'll set it to 0 and implement proper calculation later
-        self.total_price = 0.0
+        total = 0.0
+        for item in self.items.values():
+            # Calculate price based on item type and size
+            price = self._calculate_item_price(item)
+            total += price
+        self.total_price = total
+
+    def _calculate_item_price(self, item: OrderedItem) -> float:
+        """Calculate item price based on McDonald's menu pricing"""
+        # McDonald's menu pricing (approximate US prices)
+        pricing = {
+            # Combo Meals
+            'combo_meal': {
+                'big_mac': {'M': 8.99, 'L': 9.99},
+                'quarter_pounder': {'M': 8.99, 'L': 9.99},
+                'mcnuggets_10': {'M': 8.99, 'L': 9.99},
+                'mcnuggets_20': {'M': 8.99, 'L': 9.99},
+                'filet_o_fish': {'M': 7.99, 'L': 8.99},
+                'mchicken': {'M': 7.99, 'L': 8.99},
+                'crispy_chicken': {'M': 7.99, 'L': 8.99},
+                'spicy_mchicken': {'M': 7.99, 'L': 8.99},
+                'default': {'M': 7.99, 'L': 8.99}
+            },
+            # Happy Meals
+            'happy_meal': {
+                'big_mac': {'S': 4.99, 'M': 5.99, 'L': 6.99},
+                'mcnuggets_4': {'S': 4.99, 'M': 5.99, 'L': 6.99},
+                'hamburger': {'S': 4.99, 'M': 5.99, 'L': 6.99},
+                'cheeseburger': {'S': 4.99, 'M': 5.99, 'L': 6.99},
+                'default': {'S': 4.99, 'M': 5.99, 'L': 6.99}
+            },
+            # Regular Items
+            'regular': {
+                'big_mac': {'S': 4.99, 'M': 5.99, 'L': 6.99},
+                'quarter_pounder': {'S': 4.99, 'M': 5.99, 'L': 6.99},
+                'mcnuggets_4': {'S': 3.99, 'M': 4.99, 'L': 5.99},
+                'mcnuggets_6': {'S': 4.99, 'M': 5.99, 'L': 6.99},
+                'mcnuggets_10': {'S': 6.99, 'M': 7.99, 'L': 8.99},
+                'mcnuggets_20': {'S': 9.99, 'M': 10.99, 'L': 11.99},
+                'filet_o_fish': {'S': 3.99, 'M': 4.99, 'L': 5.99},
+                'mchicken': {'S': 3.99, 'M': 4.99, 'L': 5.99},
+                'crispy_chicken': {'S': 3.99, 'M': 4.99, 'L': 5.99},
+                'spicy_mchicken': {'S': 3.99, 'M': 4.99, 'L': 5.99},
+                'hamburger': {'S': 1.99, 'M': 2.99, 'L': 3.99},
+                'cheeseburger': {'S': 2.99, 'M': 3.99, 'L': 4.99},
+                'fries': {'S': 1.99, 'M': 2.99, 'L': 3.99},
+                'coca_cola': {'S': 1.99, 'M': 2.99, 'L': 3.99},
+                'sprite': {'S': 1.99, 'M': 2.99, 'L': 3.99},
+                'fanta': {'S': 1.99, 'M': 2.99, 'L': 3.99},
+                'coffee': {'S': 1.99, 'M': 2.99, 'L': 3.99},
+                'ice_cream': {'S': 1.99, 'M': 2.99, 'L': 3.99},
+                'apple_pie': {'S': 1.99, 'M': 2.99, 'L': 3.99},
+                'default': {'S': 2.99, 'M': 3.99, 'L': 4.99}
+            }
+        }
+        
+        try:
+            item_type = item.type
+            item_id = getattr(item, 'meal_id', getattr(item, 'item_id', 'default'))
+            size = getattr(item, 'drink_size', getattr(item, 'fries_size', getattr(item, 'size', 'M')))
+            
+            # Get the appropriate size (default to M if not found)
+            if size not in ['S', 'M', 'L']:
+                size = 'M'
+            
+            # Get price based on item type and ID
+            if item_type in pricing:
+                if item_id in pricing[item_type]:
+                    return pricing[item_type][item_id].get(size, pricing[item_type]['default'].get(size, 4.99))
+                else:
+                    return pricing[item_type]['default'].get(size, 4.99)
+            else:
+                return 4.99  # Default fallback price
+                
+        except Exception:
+            return 4.99  # Safe fallback
 
     def mark_completed(self) -> None:
         """Mark the order as completed"""
