@@ -15,7 +15,8 @@ import {
   Activity,
   AlertCircle,
   Eye,
-  Star
+  Star,
+  RefreshCw
 } from 'lucide-react'
 
 // McDonald's menu item mapping
@@ -48,6 +49,7 @@ const getMcDonaldsItemName = (itemId: string, itemName: string) => {
   return menuItems[itemId] || itemName || 'Menu Item'
 }
 
+
 export default function Dashboard() {
   const [conversations, setConversations] = useState<Conversation[]>([])
   const [orders, setOrders] = useState<Order[]>([])
@@ -61,6 +63,7 @@ export default function Dashboard() {
   const [activeTab, setActiveTab] = useState<'order' | 'conversation'>('order')
   const [transcriptData, setTranscriptData] = useState<TranscriptEntry[]>([])
   const [loadingTranscript, setLoadingTranscript] = useState(false)
+  const [lastUpdated, setLastUpdated] = useState<Date>(new Date())
 
   useEffect(() => {
     const fetchData = async () => {
@@ -88,6 +91,7 @@ export default function Dashboard() {
         setMetrics(metricsData)
         setDailyData(dailyData.daily_summaries || [])
         setPopularItems(popularItemsData.popular_items || [])
+        setLastUpdated(new Date())
       } catch (err) {
         console.error('Error fetching dashboard data:', err)
         setError('Failed to load dashboard data. Please check if the API server is running.')
@@ -151,25 +155,64 @@ export default function Dashboard() {
     }
   }
 
+  const handleRefresh = async () => {
+    setIsLoading(true)
+    try {
+      setError(null)
+
+      // Fetch all data in parallel
+      const [
+        conversationsData,
+        ordersData,
+        metricsData,
+        dailyData,
+        popularItemsData
+      ] = await Promise.all([
+        apiClient.getConversations(10),
+        apiClient.getOrders(10),
+        apiClient.getMetricsSummary(),
+        apiClient.getDailyMetrics(7),
+        apiClient.getPopularItems(5)
+      ])
+
+      setConversations(conversationsData.conversations || [])
+      setOrders(Array.isArray(ordersData) ? ordersData : [])
+      setMetrics(metricsData)
+      setDailyData(dailyData.daily_summaries || [])
+      setPopularItems(popularItemsData.popular_items || [])
+      setLastUpdated(new Date())
+    } catch (err) {
+      console.error('Error refreshing dashboard data:', err)
+      setError('Failed to refresh dashboard data')
+    } finally {
+      setIsLoading(false)
+    }
+  }
+
+
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-red-50 to-yellow-50">
-      {/* McDonald's Header */}
-      <div className="bg-red-600 shadow-lg">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center space-x-4">
-              <div className="bg-yellow-400 rounded-full p-2">
-                <Star className="h-8 w-8 text-red-600" />
-              </div>
-              <div>
-                <h1 className="text-2xl font-bold text-white">McDonald's Drive-Thru</h1>
-                <p className="text-red-100 text-sm">Live Order Management System</p>
-              </div>
+    <div className="min-h-screen bg-gray-50">
+      {/* Dashboard Header */}
+      <div className="bg-white shadow-sm border-b">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="flex justify-between items-center py-6">
+            <div>
+              <h1 className="text-3xl font-bold text-gray-900">Dashboard Overview</h1>
+              <p className="text-gray-600 mt-1">Real-time monitoring and insights for McDonald's drive-thru operations</p>
             </div>
-            <div className="text-right text-white">
-              <div className="text-sm text-red-100">Live Orders</div>
-              <div className="text-2xl font-bold">{orders.length}</div>
+            <div className="flex items-center space-x-4">
+              <div className="text-sm text-gray-500">
+                Last updated: {lastUpdated.toLocaleTimeString()}
+              </div>
+              <button
+                onClick={handleRefresh}
+                disabled={isLoading}
+                className="inline-flex items-center px-4 py-2 border border-gray-300 rounded-md shadow-sm text-sm font-medium text-gray-700 bg-white hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 disabled:opacity-50"
+              >
+                <RefreshCw className={`h-4 w-4 mr-2 ${isLoading ? 'animate-spin' : ''}`} />
+                Refresh
+              </button>
             </div>
           </div>
         </div>
@@ -428,7 +471,7 @@ export default function Dashboard() {
                           </div>
                         ))
                       })()}
-        </div>
+                    </div>
 
                     {/* Order Summary */}
                     <div className="mt-6 p-4 bg-gray-50 rounded-lg">
