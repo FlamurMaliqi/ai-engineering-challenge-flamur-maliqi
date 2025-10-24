@@ -40,6 +40,8 @@ from drive_thru.order import (
     OrderStatus,
     ConversationMetrics
 )
+from drive_thru.data_pipeline import data_pipeline
+from drive_thru.database_config import get_database
 
 
 class DriveThruMetrics:
@@ -654,6 +656,28 @@ class DriveThruAgent(Agent):
             ctx.userdata.order.increment_tool_calls(successful=True)
             ctx.userdata.metrics.update_tool_call_metrics(ctx.userdata.session_id, successful=True)
             
+            # Automatically save data when order is completed
+            try:
+                # Finalize metrics
+                ctx.userdata.metrics.end_session_metrics(ctx.userdata.session_id, ctx.userdata.order)
+                final_metrics = ctx.userdata.metrics.export_metrics()
+                
+                # Process through data pipeline
+                pipeline_result = await data_pipeline.process_conversation_data(
+                    ctx.userdata.session_id,
+                    ctx.userdata.order,
+                    final_metrics
+                )
+                
+                if pipeline_result['status'] == 'success':
+                    print(f"✅ Order data saved to database: {pipeline_result['conversation_id']}")
+                else:
+                    print(f"⚠️ Data pipeline warning: {pipeline_result['message']}")
+                    
+            except Exception as e:
+                print(f"❌ Data pipeline error: {e}")
+                # Don't fail the order completion if data pipeline fails
+            
             return f"Order completed successfully! Total items: {len(ctx.userdata.order.items)}. Order ID: {ctx.userdata.order.conversation_metrics.conversation_id}"
         
         return complete_order
@@ -668,6 +692,28 @@ class DriveThruAgent(Agent):
             ctx.userdata.order.mark_cancelled()
             ctx.userdata.order.increment_tool_calls(successful=True)
             ctx.userdata.metrics.update_tool_call_metrics(ctx.userdata.session_id, successful=True)
+            
+            # Automatically save data when order is cancelled
+            try:
+                # Finalize metrics
+                ctx.userdata.metrics.end_session_metrics(ctx.userdata.session_id, ctx.userdata.order)
+                final_metrics = ctx.userdata.metrics.export_metrics()
+                
+                # Process through data pipeline
+                pipeline_result = await data_pipeline.process_conversation_data(
+                    ctx.userdata.session_id,
+                    ctx.userdata.order,
+                    final_metrics
+                )
+                
+                if pipeline_result['status'] == 'success':
+                    print(f"✅ Cancelled order data saved to database: {pipeline_result['conversation_id']}")
+                else:
+                    print(f"⚠️ Data pipeline warning: {pipeline_result['message']}")
+                    
+            except Exception as e:
+                print(f"❌ Data pipeline error: {e}")
+                # Don't fail the order cancellation if data pipeline fails
             
             return "Order has been cancelled. Thank you for visiting McDonald's!"
         
@@ -834,12 +880,30 @@ async def entrypoint(ctx: JobContext):
         print(f"Shutting agent down... Reason: {reason}")
         print(f"Final order: {session.userdata.order}")
         
-        # Finalize metrics
-        userdata.metrics.end_session_metrics(userdata.session_id, userdata.order)
-        
-        # Export final metrics
-        final_metrics = userdata.metrics.export_metrics()
-        print(f"Final metrics: {final_metrics}")
+        # Check if data was already saved (when order was completed/cancelled)
+        if userdata.order.status in [OrderStatus.COMPLETED, OrderStatus.CANCELLED]:
+            print("✅ Order data already saved automatically when order was completed/cancelled")
+        else:
+            print("⚠️ Order was not completed - saving partial data...")
+            # Only save if order wasn't completed/cancelled
+            try:
+                # Finalize metrics
+                userdata.metrics.end_session_metrics(userdata.session_id, userdata.order)
+                
+                # Export final metrics
+                final_metrics = userdata.metrics.export_metrics()
+                print(f"Final metrics: {final_metrics}")
+                
+                # Process data through pipeline
+                pipeline_result = await data_pipeline.process_conversation_data(
+                    userdata.session_id,
+                    userdata.order,
+                    final_metrics
+                )
+                print(f"Data pipeline result: {pipeline_result}")
+            except Exception as e:
+                print(f"Data pipeline error: {e}")
+                # Don't fail the shutdown if data pipeline fails
         
         # Print business summary
         summary = userdata.metrics.get_business_summary()
