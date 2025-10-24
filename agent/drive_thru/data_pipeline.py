@@ -276,6 +276,51 @@ class DataPipeline:
             self.logger.error(f"Failed to get conversation: {e}")
             return None
     
+    async def get_orders(self, limit: int = 50, offset: int = 0) -> List[OrderResponse]:
+        """Get all orders with pagination"""
+        try:
+            with self.db.get_session() as session:
+                orders = session.query(Order).offset(offset).limit(limit).all()
+                
+                result = []
+                for order in orders:
+                    # Get items first
+                    items = session.query(OrderItem).filter(
+                        OrderItem.order_id == order.id
+                    ).all()
+                    
+                    # Create OrderResponse manually to avoid from_orm issues
+                    order_data = OrderResponse(
+                        id=order.id,
+                        conversation_id=order.conversation_id,
+                        order_id=order.order_id,
+                        status=order.status,
+                        total_price=order.total_price,
+                        item_count=order.item_count,
+                        created_at=order.created_at,
+                        updated_at=order.updated_at,
+                        items=[
+                            {
+                                "id": str(item.id),
+                                "order_id": str(item.order_id),
+                                "item_id": item.item_id,
+                                "item_type": item.item_type,
+                                "item_name": item.item_name,
+                                "size": item.size,
+                                "price": float(item.price),
+                                "quantity": item.quantity,
+                                "created_at": item.created_at.isoformat()
+                            }
+                            for item in items
+                        ]
+                    )
+                    result.append(order_data)
+                
+                return result
+        except Exception as e:
+            self.logger.error(f"Failed to get orders: {e}")
+            raise
+
     async def get_orders_by_conversation_id(self, conversation_id: UUID) -> List[OrderResponse]:
         """Get orders by conversation ID"""
         try:
@@ -286,12 +331,36 @@ class DataPipeline:
                 
                 result = []
                 for order in orders:
-                    order_data = OrderResponse.from_orm(order)
-                    # Add items
+                    # Get items first
                     items = session.query(OrderItem).filter(
                         OrderItem.order_id == order.id
                     ).all()
-                    order_data.items = [item.__dict__ for item in items]
+                    
+                    # Create OrderResponse manually to avoid from_orm issues
+                    order_data = OrderResponse(
+                        id=order.id,
+                        conversation_id=order.conversation_id,
+                        order_id=order.order_id,
+                        status=order.status,
+                        total_price=order.total_price,
+                        item_count=order.item_count,
+                        created_at=order.created_at,
+                        updated_at=order.updated_at,
+                        items=[
+                            {
+                                "id": str(item.id),
+                                "order_id": str(item.order_id),
+                                "item_id": item.item_id,
+                                "item_type": item.item_type,
+                                "item_name": item.item_name,
+                                "size": item.size,
+                                "price": float(item.price),
+                                "quantity": item.quantity,
+                                "created_at": item.created_at.isoformat()
+                            }
+                            for item in items
+                        ]
+                    )
                     result.append(order_data)
                 
                 return result
