@@ -102,8 +102,8 @@ export default function Dashboard() {
 
     fetchData()
 
-    // Refresh data every 30 seconds
-    const interval = setInterval(fetchData, 30000)
+    // Refresh data every 3 seconds for real-time updates
+    const interval = setInterval(fetchData, 3000)
     return () => clearInterval(interval)
   }, [])
 
@@ -202,8 +202,13 @@ export default function Dashboard() {
               <p className="text-gray-600 mt-1">Real-time monitoring and insights for McDonald's drive-thru operations</p>
             </div>
             <div className="flex items-center space-x-4">
-              <div className="text-sm text-gray-500">
-                Last updated: {lastUpdated.toLocaleTimeString()}
+              <div className="flex items-center space-x-2 text-sm text-gray-500">
+                <div className="flex items-center space-x-1">
+                  <div className={`w-2 h-2 rounded-full ${isLoading ? 'bg-blue-500 animate-pulse' : 'bg-green-500'}`}></div>
+                  <span>{isLoading ? 'Updating...' : 'Live'}</span>
+                </div>
+                <span>•</span>
+                <span>Last updated: {lastUpdated.toLocaleTimeString()}</span>
               </div>
               <button
                 onClick={handleRefresh}
