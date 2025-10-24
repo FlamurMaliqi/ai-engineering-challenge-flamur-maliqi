@@ -1,6 +1,5 @@
 'use client'
 
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { formatDate, formatDuration, getSentimentColor, getStatusColor } from '@/lib/utils'
 import { Conversation } from '@/lib/api'
@@ -14,97 +13,61 @@ interface ConversationListProps {
 export function ConversationList({ conversations, isLoading }: ConversationListProps) {
   if (isLoading) {
     return (
-      <Card>
-        <CardHeader>
-          <CardTitle>Recent Conversations</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <div className="space-y-4">
-            {[...Array(5)].map((_, i) => (
-              <div key={i} className="animate-pulse">
-                <div className="h-4 bg-gray-200 rounded w-3/4 mb-2"></div>
-                <div className="h-3 bg-gray-200 rounded w-1/2"></div>
-              </div>
-            ))}
+      <div className="space-y-3">
+        {[...Array(3)].map((_, i) => (
+          <div key={i} className="animate-pulse">
+            <div className="h-16 bg-gray-200 rounded-lg"></div>
           </div>
-        </CardContent>
-      </Card>
+        ))}
+      </div>
+    )
+  }
+
+  if (conversations.length === 0) {
+    return (
+      <div className="text-center py-6">
+        <MessageSquare className="h-8 w-8 text-gray-400 mx-auto mb-2" />
+        <p className="text-gray-500 text-sm">No conversations yet</p>
+        <p className="text-gray-400 text-xs">Conversations will appear here</p>
+      </div>
     )
   }
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <MessageSquare className="h-5 w-5" />
-          Recent Conversations
-        </CardTitle>
-      </CardHeader>
-      <CardContent>
-        <div className="space-y-4">
-          {conversations.length === 0 ? (
-            <p className="text-muted-foreground text-center py-8">
-              No conversations found
-            </p>
-          ) : (
-            conversations.map((conversation) => (
-              <div
-                key={conversation.id}
-                className="border rounded-lg p-4 hover:bg-gray-50 transition-colors"
-              >
-                <div className="flex items-start justify-between">
-                  <div className="flex-1">
-                    <div className="flex items-center gap-2 mb-2">
-                      <Badge variant={conversation.success ? 'success' : 'error'}>
-                        {conversation.success ? 'Success' : 'Failed'}
-                      </Badge>
-                      <Badge variant="outline">
-                        {conversation.status}
-                      </Badge>
-                    </div>
-                    
-                    <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm text-muted-foreground">
-                      <div className="flex items-center gap-1">
-                        <Clock className="h-4 w-4" />
-                        {formatDuration(conversation.duration_seconds)}
-                      </div>
-                      <div className="flex items-center gap-1">
-                        <User className="h-4 w-4" />
-                        {conversation.user_turns} turns
-                      </div>
-                      <div className="flex items-center gap-1">
-                        <Bot className="h-4 w-4" />
-                        {conversation.agent_turns} responses
-                      </div>
-                      <div className="flex items-center gap-1">
-                        <span className={`font-medium ${getSentimentColor(
-                          conversation.sentiment_score > 0.1 ? 'positive' : 
-                          conversation.sentiment_score < -0.1 ? 'negative' : 'neutral'
-                        )}`}>
-                          {conversation.sentiment_score > 0.1 ? '😊' : 
-                           conversation.sentiment_score < -0.1 ? '😞' : '😐'}
-                          {conversation.sentiment_score.toFixed(2)}
-                        </span>
-                      </div>
-                    </div>
-
-                    {conversation.summary && (
-                      <p className="text-sm text-muted-foreground mt-2 line-clamp-2">
-                        {conversation.summary}
-                      </p>
-                    )}
-
-                    <div className="flex items-center justify-between mt-2 text-xs text-muted-foreground">
-                      <span>ID: {conversation.conversation_id}</span>
-                      <span>{formatDate(conversation.created_at)}</span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            ))
-          )}
+    <div className="space-y-3">
+      {conversations.map((conversation) => (
+        <div
+          key={conversation.id}
+          className="bg-gray-50 rounded-lg p-3 hover:bg-gray-100 transition-colors border border-gray-200"
+        >
+          <div className="flex items-center justify-between mb-2">
+            <div className="flex items-center space-x-2">
+              <span className={`px-2 py-1 text-xs font-medium rounded-full ${
+                conversation.success 
+                  ? 'bg-green-100 text-green-800' 
+                  : 'bg-red-100 text-red-800'
+              }`}>
+                {conversation.success ? 'Success' : 'Failed'}
+              </span>
+              <span className="text-xs text-gray-500">
+                {formatDuration(conversation.duration_seconds)}
+              </span>
+            </div>
+            <span className={`text-sm ${
+              conversation.sentiment_score > 0.1 ? 'text-green-600' : 
+              conversation.sentiment_score < -0.1 ? 'text-red-600' : 'text-gray-600'
+            }`}>
+              {conversation.sentiment_score > 0.1 ? '😊' : 
+               conversation.sentiment_score < -0.1 ? '😞' : '😐'}
+            </span>
+          </div>
+          
+          <div className="flex items-center justify-between text-xs text-gray-500">
+            <span>ID: {conversation.conversation_id.slice(-8)}</span>
+            <span>{formatDate(conversation.created_at)}</span>
+          </div>
         </div>
-      </CardContent>
-    </Card>
+      ))}
+    </div>
   )
 }
