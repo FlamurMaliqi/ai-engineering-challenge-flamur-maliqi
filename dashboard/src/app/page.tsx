@@ -64,6 +64,11 @@ export default function Dashboard() {
   const [transcriptData, setTranscriptData] = useState<TranscriptEntry[]>([])
   const [loadingTranscript, setLoadingTranscript] = useState(false)
   const [lastUpdated, setLastUpdated] = useState<Date>(new Date())
+  const [isClient, setIsClient] = useState(false)
+
+  useEffect(() => {
+    setIsClient(true)
+  }, [])
 
   useEffect(() => {
     const fetchData = async () => {
@@ -208,7 +213,7 @@ export default function Dashboard() {
                   <span>{isLoading ? 'Updating...' : 'Live'}</span>
                 </div>
                 <span>•</span>
-                <span>Last updated: {lastUpdated.toLocaleTimeString()}</span>
+                <span>Last updated: {isClient ? lastUpdated.toLocaleTimeString() : '--:--:--'}</span>
               </div>
               <button
                 onClick={handleRefresh}
@@ -361,7 +366,7 @@ export default function Dashboard() {
                               </span>
                               <span className="flex items-center">
                                 <Clock className="h-4 w-4 mr-1" />
-                                {new Date(order.created_at).toLocaleTimeString()}
+                                {isClient ? new Date(order.created_at).toLocaleTimeString() : '--:--:--'}
                               </span>
                             </div>
                           </div>
@@ -491,10 +496,10 @@ export default function Dashboard() {
                     <div className="mt-6 pt-4 border-t">
                       <div className="grid grid-cols-2 gap-4 text-sm text-gray-600">
                         <div>
-                          <span className="font-medium">Created:</span> {new Date(selectedOrder.created_at).toLocaleString()}
+                          <span className="font-medium">Created:</span> {isClient ? new Date(selectedOrder.created_at).toLocaleString() : '--/--/----, --:--:--'}
                         </div>
                         <div>
-                          <span className="font-medium">Updated:</span> {new Date(selectedOrder.updated_at).toLocaleString()}
+                          <span className="font-medium">Updated:</span> {isClient ? new Date(selectedOrder.updated_at).toLocaleString() : '--/--/----, --:--:--'}
                         </div>
                       </div>
                     </div>
@@ -556,7 +561,7 @@ export default function Dashboard() {
                                       {entry.content}
                                     </p>
                                     <p className="text-xs text-gray-500 mt-1">
-                                      {new Date(entry.timestamp).toLocaleTimeString()}
+                                      {isClient ? new Date(entry.timestamp).toLocaleTimeString() : '--:--:--'}
                                     </p>
                                   </div>
                                 ))}
@@ -660,7 +665,7 @@ export default function Dashboard() {
                               <div>
                                 <span className="text-sm font-medium text-blue-700">Date:</span>
                                 <span className="ml-2 text-sm text-blue-600">
-                                  {new Date(relatedConversation.created_at).toLocaleString()}
+                                  {isClient ? new Date(relatedConversation.created_at).toLocaleString() : '--/--/----, --:--:--'}
                                 </span>
                               </div>
                             </div>
